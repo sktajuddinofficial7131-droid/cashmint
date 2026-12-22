@@ -1,0 +1,9 @@
+{
+  "name": "cashmint",
+  "version": "1.0.0",
+  "description": "CashMint secure reward backend",
+  "private": true,
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}
