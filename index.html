@@ -92,14 +92,70 @@ async function openScratch(){scratchPage.classList.remove('hidden');$game('scrat
 function closeScratch(){scratchPage.classList.add('hidden')}
 function scratchPoint(e){const r=scratchCanvas.getBoundingClientRect();scratchCtx.globalCompositeOperation='destination-out';scratchCtx.beginPath();scratchCtx.arc(e.clientX-r.left,e.clientY-r.top,25,0,Math.PI*2);scratchCtx.fill();scratchCtx.globalCompositeOperation='source-over'}
 function scratchClearedPercent(){const w=scratchCanvas.width,h=scratchCanvas.height;try{const data=scratchCtx.getImageData(0,0,w,h).data;let clear=0,total=0;const step=Math.max(1,Math.floor(Math.sqrt((w*h)/12000)));for(let y=0;y<h;y+=step){for(let x=0;x<w;x+=step){const a=data[(y*w+x)*4+3];total++;if(a<80)clear++}}return total?clear/total*100:0}catch(e){console.error('Could not measure scratch progress',e);return 0}}
-function finishFullScratch(){if(!scratchStarted||scratchCleared)return;scratchCleared=true;scratchBusy=false;scratchCanvas.style.transition='opacity .35s';scratchCanvas.style.opacity='0';$game('scratchPageHint').style.display='none';setTimeout(()=>{scratchCanvas.style.display='none';$game('scratchPagePrize').textContent=scratchPending+' 🪙';$game('scratchPageStatus').textContent='Prize revealed!';$game('scratchPageAmount').textContent='You won '+scratchPending+' Coins! 🪙';$game('scratchPageWin').classList.remove('hidden');$game('scratchPageClaim').disabled=false;$game('scratchPageClaim').textContent='CLAIM REWARD';$game('scratchPageClaimNote').textContent=scratchDemoMode?'Demo result only. No real coins are credited in preview mode.':'Your reward is ready to claim.';celebrate();$game('scratchResult').textContent='Scratch completed.'},350)}
+async function finishFullScratch(){
+  if(!scratchStarted||scratchCleared||scratchClaiming)return;
+
+  scratchClaiming=true;
+  $('scratchPageStatus').textContent='Checking your reward...';
+
+  try{
+    const result=await window.cashMintApi.claim(
+      'scratch',
+      makeRequestId()
+    );
+
+    const reward=Number(result.reward);
+
+    if(![1,2,5,10].includes(reward)){
+      throw new Error('Invalid reward');
+    }
+
+    scratchPending=reward;
+    scratchCleared=true;
+
+    scratchCanvas.style.transition='opacity .35s';
+    scratchCanvas.style.opacity='0';
+
+    $('scratchPageHint').style.display='none';
+
+    setTimeout(()=>{
+      $('scratchPagePrize').style.display='grid';
+      $('scratchPageStatus').textContent='Prize revealed!';
+      $('scratchPageAmount').textContent='You won '+reward+' Coins! 🪙';
+
+      $('scratchPageWin').classList.remove('hidden');
+      $('scratchPageClaim').disabled=true;
+      $('scratchPageClaim').textContent='REWARD CREDITED';
+      $('scratchPageClaimNote').textContent=
+        'Coins added to your wallet successfully.';
+
+      celebrate();
+
+      window.dispatchEvent(new Event('cashmint-status-ready'));
+
+      scratchClaiming=false;
+    },350);
+
+  }catch(error){
+    scratchClaiming=false;
+    $('scratchPageStatus').textContent=
+      error.message||'Reward failed. Please try again.';
+  }
+}
 scratchCanvas.addEventListener('pointerdown',e=>{if(!scratchStarted||scratchCleared||scratchBusy||scratchClaiming)return;scratchBusy=true;scratchCanvas.setPointerCapture(e.pointerId);scratchPoint(e);$game('scratchPageStatus').textContent='Keep scratching — '+Math.floor(scratchClearedPercent())+'% cleared.'});
 scratchCanvas.addEventListener('pointermove',e=>{if(scratchBusy&&!scratchCleared){scratchPoint(e);const now=Date.now();if(now-scratchLastCheck>180){scratchLastCheck=now;const pct=scratchClearedPercent();$game('scratchPageStatus').textContent='Keep scratching — '+Math.floor(pct)+'% cleared.';if(pct>=50)finishFullScratch()}}});
 function endScratchStroke(){if(!scratchBusy)return;scratchBusy=false;const pct=scratchClearedPercent();$game('scratchPageStatus').textContent=pct>=50?'Prize revealed!':'Keep scratching — '+Math.floor(pct)+'% cleared. You need 50%.';if(pct>=50)finishFullScratch()}
 scratchCanvas.addEventListener('pointerup',endScratchStroke);scratchCanvas.addEventListener('pointercancel',endScratchStroke);
 $game('scratchArea').addEventListener('click',openScratch);$game('scratchArea').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openScratch()}});$game('scratchBack').addEventListener('click',closeScratch);
-$game('scratchPageClaim').addEventListener('click',()=>{if(!scratchCleared||$game('scratchPageClaim').disabled)return;if(!creditDemoCoins('Scratch & Win',scratchPending))return;$game('scratchPageClaim').disabled=true;$game('scratchPageClaim').textContent='REWARD CLAIMED ✓';$game('scratchPageClaimNote').textContent='Added to your demo wallet. No cash value; withdrawals unavailable.';$game('scratchPageStatus').textContent='Demo reward added to wallet ✓'});
-$game('scratchClaim').onclick=()=>{$game('scratchClaim').disabled=true;$game('scratchClaimNote').textContent='Open the full-screen game to claim your demo prize into the preview wallet.'};
+$('scratchPageClaim').addEventListener('click',()=>{
+  $('scratchPageClaim').disabled=true;
+});
+
+$('scratchClaim').onclick=()=>{
+  $('scratchClaim').disabled=true;
+  $('scratchClaimNote').textContent='Reward already processed.';
+};
+
 window.addEventListener('resize',()=>{if(!scratchPage.classList.contains('hidden')&&!scratchCleared&&!scratchStarted)paintScratchPage()});
 
 // Full-screen Spin & Win: reward is obtained from the trusted backend before the animation.
@@ -110,23 +166,67 @@ window.addEventListener('resize',()=>{if(!scratchPage.classList.contains('hidden
  const close=()=>page.classList.add('hidden');
  async function spin(){
   if(busy)return;
-  busy=true;paint();$('spinPageStatus').textContent='Preparing your spin…';
-  const demoMode=true;
-  const result={reward:[1,2,5,10][Math.floor(Math.random()*4)]};
-  $('spinPageWin').classList.add('hidden');$('spinPageStatus').textContent='Spinning… good luck!';
-  wheel.style.transition='none';wheel.style.transform='rotate(0deg)';void wheel.offsetWidth;
-  const sectorTarget=({1:45,2:315,5:135,10:225})[Number(result.reward)]??45;
-  rotation=(Math.floor(rotation/360)+5)*360+sectorTarget;
-  wheel.style.transition='transform 5.2s cubic-bezier(.10,.72,.12,1)';wheel.style.transform='rotate('+rotation+'deg)';
-  window.setTimeout(()=>{
-   $('spinPageStatus').textContent=demoMode?'Demo spin complete — no coins added to wallet.':'The wheel has stopped!';
-   $('spinPageAmount').textContent='You won '+result.reward+' Coins! 🪙';$('spinPageClaim').disabled=false;$('spinPageClaim').textContent='CLAIM REWARD';
-   $('spinPageClaimNote').textContent='Unlimited demo play. No real coins are credited until secure backend deployment.';
-   $('spinPageWin').classList.remove('hidden');celebrate();busy=false;paint();
-  },5350);
- }
+
+  busy=true;
+  paint();
+
+  $('spinPageWin').classList.add('hidden');
+  $('spinPageStatus').textContent='Preparing your spin...';
+
+  try{
+    const result=await window.cashMintApi.claim(
+      'spin',
+      makeRequestId()
+    );
+
+    const reward=Number(result.reward);
+
+    if(![1,2,5,10].includes(reward)){
+      throw new Error('Invalid reward');
+    }
+
+    $('spinPageStatus').textContent='Spinning... Good luck!';
+
+    wheel.style.transition='none';
+    wheel.style.transform='rotate(0deg)';
+    void wheel.offsetWidth;
+
+    const sectorTarget={
+      1:45,
+      2:315,
+      5:135,
+      10:225
+    }[reward];
+
+    rotation=(Math.floor(rotation/360)+5)*360+sectorTarget;
+
+    wheel.style.transition='transform 5.2s cubic-bezier(.10,.72,.12,1)';
+    wheel.style.transform='rotate('+rotation+'deg)';
+
+    await new Promise(resolve=>setTimeout(resolve,5350));
+
+    $('spinPageStatus').textContent='Reward credited successfully!';
+    $('spinPageAmount').textContent='You won '+reward+' Coins! 🪙';
+    $('spinPageClaim').disabled=true;
+    $('spinPageClaim').textContent='REWARD CREDITED';
+    $('spinPageClaimNote').textContent='Coins added to your wallet.';
+
+    $('spinPageWin').classList.remove('hidden');
+    celebrate();
+
+    const updated=await window.cashMintApi.status();
+    $('coins').textContent=updated.coinBalance;
+
+  }catch(error){
+    $('spinPageStatus').textContent=
+      error.message||'Spin failed. Please try again.';
+  }finally{
+    busy=false;
+    paint();
+  }
+  }
  smallBtn.addEventListener('click',open);$('spinBack').addEventListener('click',close);bigBtn.addEventListener('click',spin);
- $('spinPageClaim').addEventListener('click',()=>{if($('spinPageClaim').disabled)return;const amount=Number(($('spinPageAmount').textContent.match(/\d+/)||[])[0]||0);if(!creditDemoCoins('Spin & Win',amount))return;$('spinPageClaim').disabled=true;$('spinPageClaim').textContent='REWARD CLAIMED ✓';$('spinPageClaimNote').textContent='Added to your demo wallet. No cash value; withdrawals unavailable.';$('spinPageStatus').textContent='Demo reward added to wallet ✓'});
+ 
  $('spinClaim').addEventListener('click',()=>{$('spinClaim').disabled=true;$('spinClaimNote').textContent='Open the full-screen game to claim your demo prize into the preview wallet.'});
  window.addEventListener('cashmint-status-ready',paint);paint();
 })();
