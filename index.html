@@ -110,7 +110,47 @@ $('registerTab').onclick = () => setMode('register');
 $('logoutBtn').onclick = () => signOut(auth);
 $('copyRefBtn').onclick=async()=>{const value=$('refLink').value;try{await navigator.clipboard.writeText(value);notify('Demo referral link copied. It is not active until CashMint is hosted and referral verification is enabled.')}catch(e){$('refLink').select();notify('Select and copy the demo referral link.')}};
 $('checkinBtn').onclick=async()=>{if(!auth.currentUser)return;const btn=$('checkinBtn');btn.disabled=true;try{const result=await window.cashMintApi.checkin();$('coins').textContent=Number(result.coinBalance||0).toLocaleString('en-IN');$('checkinStatus').textContent='Claimed successfully. Come back tomorrow.';btn.textContent='Claimed';notify('5 demo coins added. They have no cash value.');await loadTransactions(auth.currentUser)}catch(err){console.error(err);notify(err.code==='functions/already-exists'?'Today’s check-in has already been claimed.':'Secure check-in is not available yet. Backend deployment is required.');btn.disabled=false}};
-$('authForm').addEventListener('submit',async e=>{e.preventDefault();const email=$('email').value.trim(),password=$('password').value,name=$('name').value.trim();$('authSubmit').disabled=true;try{if(mode==='register'){if(!name)throw new Error('Please enter your name.');const cred=await createUserWithEmailAndPassword(auth,email,password);await updateProfile(cred.user,{displayName:name});notify('Account created successfully.')}else{await signInWithEmailAndPassword(auth,email,password);notify('Logged in successfully.')}}catch(err){console.error('CashMint authentication error:',err);let msg=err.code==='auth/email-already-in-use'?'This email is already registered.':err.code==='auth/invalid-credential'?'Email or password is incorrect.':err.code==='auth/weak-password'?'Password must contain at least 6 characters.':err.code==='auth/operation-not-allowed'?'Email/Password sign-in is disabled. Enable it in Firebase Console → Authentication → Sign-in method.':err.code==='auth/unauthorized-domain'?'This website domain is not authorized. Add localhost or your hosting domain in Firebase Authentication → Settings → Authorized domains.':err.code==='auth/network-request-failed'?'Network error. Check your internet connection and try again.':(err.message||'Something went wrong.');notify(msg)}finally{$('authSubmit').disabled=false}});
+$('authForm').addEventListener('submit', async function(e) {
+  e.preventDefault();
+
+  const email = $('email').value.trim();
+  const password = $('password').value;
+  const name = $('name').value.trim();
+  const btn = $('authSubmit');
+
+  if (btn.disabled) return;
+  btn.disabled = true;
+
+  try {
+    if (mode === 'register') {
+      if (!name) throw new Error('Please enter your full name.');
+
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName: name });
+
+      notify('Account created successfully!');
+    } else {
+      await signInWithEmailAndPassword(auth, email, password);
+      notify('Login successful!');
+    }
+  } catch (err) {
+    console.error('Authentication error:', err);
+
+    const messages = {
+      'auth/invalid-credential': 'Incorrect email or password.',
+      'auth/user-not-found': 'Account not found. Please register first.',
+      'auth/email-already-in-use': 'Email already registered.',
+      'auth/weak-password': 'Password must contain at least 6 characters.',
+      'auth/operation-not-allowed': 'Enable Email/Password in Firebase Authentication.',
+      'auth/unauthorized-domain': 'Add this Netlify domain to Firebase Authorized domains.',
+      'auth/network-request-failed': 'Network error. Please try again.'
+    };
+
+    notify(messages[err.code] || err.message || 'Login failed.');
+  } finally {
+    btn.disabled = false;
+  }
+});
 onAuthStateChanged(auth,async user=>{if(!user){$('auth').classList.remove('hidden');$('dashboard').classList.add('hidden');$('headerUser').classList.add('hidden');$('adminOpenBtn').classList.add('hidden');$('adminPanel').classList.add('hidden');return}try{$('welcomeName').textContent=user.displayName||'User';$('userLabel').textContent=user.displayName||user.email;$('coins').textContent='0';$('accountEmail').textContent=user.email||'';$('accountUid').textContent=user.uid;const code='CM'+user.uid.replace(/[^a-zA-Z0-9]/g,'').slice(-8).toUpperCase();$('refCode').textContent=code;const base=(location.protocol==='http:'||location.protocol==='https:')?location.origin+location.pathname:'https://YOUR-CASHMINT-DOMAIN.example/';$('refLink').value=base+'?ref='+encodeURIComponent(code);$('auth').classList.add('hidden');$('dashboard').classList.remove('hidden');$('headerUser').classList.remove('hidden');$('adminOpenBtn').classList.toggle('hidden',(user.email||'').toLowerCase()!=='sktuhin702@gmail.com');$('adminPanel').classList.add('hidden');renderDemoWallet();$('checkinStatus').textContent='Secure reward backend not deployed yet';$('checkinBtn').disabled=true;await loadTransactions(user);try{const status=await window.cashMintApi.status();window.cashMintGameStatus=status;$('coins').textContent=Number(status.coinBalance||0).toLocaleString('en-IN');$('spinCount').textContent='Unlimited';$('scratchCount').textContent='Unlimited';$('spinPageCount').textContent='Unlimited plays';$('scratchPageCount').textContent='Unlimited plays';$('checkinStatus').textContent='Secure daily check-in is available';$('checkinBtn').disabled=false;window.dispatchEvent(new Event('cashmint-status-ready'))}catch(statusErr){console.warn('CashMint reward backend is not deployed:',statusErr);$('checkinStatus').textContent='Reward backend not deployed yet';$('checkinBtn').disabled=true}}catch(err){console.error(err);notify('Signed in, but the dashboard could not load. Please refresh.')}});
 
 // CashMint games use trusted callable functions; no local reward generation.
