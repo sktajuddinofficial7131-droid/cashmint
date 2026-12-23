@@ -57,11 +57,44 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut, updateProfile } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import { getFirestore, collection, query, orderBy, limit, getDocs } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-functions.js";
+ 
 const firebaseConfig={apiKey:"AIzaSyB5zHKMdyJIZoKlbMjPfed2J4OYshxg2gY",authDomain:"cashmint-b3228.firebaseapp.com",projectId:"cashmint-b3228",storageBucket:"cashmint-b3228.firebasestorage.app",messagingSenderId:"749090328144",appId:"1:749090328144:web:d45c9bc2c8ede2f592cb55",measurementId:"G-6690BKKWTZ"};
-const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app),functions=getFunctions(app,'asia-south1');let mode='login';const $=id=>document.getElementById(id);
-const callStatus=httpsCallable(functions,'getGameStatus'),callGameReward=httpsCallable(functions,'claimGameReward'),callCheckin=httpsCallable(functions,'claimDailyCheckin');
-window.cashMintApi={status:async()=> (await callStatus()).data,claim:async(game,requestId)=> (await callGameReward({game,requestId})).data,checkin:async()=> (await callCheckin()).data};
+const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
+let cashMintBalance = 0;
+
+window.cashMintApi = {
+  status: async () => ({
+    coinBalance: cashMintBalance
+  }),
+
+  claim: async (game, claimId) => {
+    const user = auth.currentUser;
+    if (!user) throw new Error("Please login first.");
+
+    const token = await user.getIdToken();
+
+    const response = await fetch(
+      "/.netlify/functions/claim-reward",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + token
+        },
+        body: JSON.stringify({ game, claimId })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || "Reward failed.");
+    }
+
+    cashMintBalance = Number(result.balance || 0);
+    return result;
+  }
+};
 function setMode(m){mode=m;$('nameWrap').classList.toggle('hidden',m==='login');$('name').required=m==='register';$('loginTab').className=m==='login'?'btn':'btn alt';$('registerTab').className=m==='register'?'btn':'btn alt';$('authSubmit').textContent=m==='login'?'Login':'Create account';$('password').autocomplete=m==='login'?'current-password':'new-password'}
 async function loadTransactions(user){const box=$('transactions');if(!box)return;box.textContent='Loading verified transactions…';try{const q=query(collection(db,'users',user.uid,'transactions'),orderBy('createdAt','desc'),limit(10));const snap=await getDocs(q);if(snap.empty){box.textContent='No verified transactions yet.';return}box.innerHTML='';snap.forEach(d=>{const x=d.data(),row=document.createElement('div');row.className='task';const left=document.createElement('span');left.textContent=x.description||x.type||'Wallet activity';const right=document.createElement('b');right.textContent=(Number(x.coins||0)>=0?'+':'')+Number(x.coins||0)+' coins';row.append(left,right);box.append(row)})}catch(e){console.error(e);box.textContent='Transaction history is not available yet. It will appear after secure backend events are enabled.'}}
 function notify(msg){let n=$('toast');if(!n){n=document.createElement('div');n.id='toast';n.style='position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#17352a;color:white;padding:12px 16px;border-radius:10px;font-size:13px;z-index:9;max-width:90vw';document.body.append(n)}n.textContent=msg;n.style.display='block';clearTimeout(window.nt);window.nt=setTimeout(()=>n.style.display='none',4000)}
